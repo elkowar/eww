@@ -593,7 +593,8 @@ fn build_gtk_image(bargs: &mut BuilderArgs) -> Result<gtk::Image> {
         // @prop image-height - height of the image
         // @prop preserve-aspect-ratio - whether to keep the aspect ratio when resizing an image. Default: true, false doesn't work for all image types
         // @prop fill-svg - sets the color of svg images
-        prop(path: as_string, image_width: as_i32 = -1, image_height: as_i32 = -1, preserve_aspect_ratio: as_bool = true, fill_svg: as_string = "") {
+        // @prop interp-type - sets the interpolation method to use if scaling. Default: bilinear
+        prop(path: as_string, image_width: as_i32 = -1, image_height: as_i32 = -1, preserve_aspect_ratio: as_bool = true, fill_svg: as_string = "", interp_type: as_string = "bilinear") {
             if !path.ends_with(".svg") && !fill_svg.is_empty() {
                 log::warn!("Fill attribute ignored, file is not an svg image");
             }
@@ -618,7 +619,47 @@ fn build_gtk_image(bargs: &mut BuilderArgs) -> Result<gtk::Image> {
                     pixbuf = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, image_width, image_height, preserve_aspect_ratio, None::<&gtk::gio::Cancellable>)?;
                     stream.close(None::<&gtk::gio::Cancellable>)?;
                 } else {
-                    pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(std::path::PathBuf::from(path), image_width, image_height, preserve_aspect_ratio)?;
+                    let unscaled_pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(std::path::PathBuf::from(path))?;
+
+                    let do_scale: bool;
+                    let unset_dimension: i32;
+
+                    if image_width == -1 || image_height == -1 {
+                        // if neither are set, don't scale
+                        do_scale = image_width != image_height;
+
+                        if do_scale {
+                            if preserve_aspect_ratio {
+                                // calculate dimensions to preserve aspect ratio
+                                if image_width == -1 {
+                                    unset_dimension = (unscaled_pixbuf.width() as f32 * (image_height as f32 / unscaled_pixbuf.height() as f32)) as i32;
+                                } else {
+                                    unset_dimension = (unscaled_pixbuf.height() as f32 * (image_width as f32 / unscaled_pixbuf.width() as f32)) as i32;
+                                }
+                            } else {
+                                // just use unscaled dimensions
+                                if image_width == -1 {
+                                    unset_dimension = unscaled_pixbuf.width();
+                                } else {
+                                    unset_dimension = unscaled_pixbuf.height();
+                                }
+                            }
+                        } else {
+                            // compiler wants it to be set
+                            unset_dimension = 1;
+                        }
+                    } else {
+                        do_scale = true;
+                        // compiler wants it to be set
+                        unset_dimension = 1;
+                    }
+
+                    if do_scale {
+                        pixbuf = gtk::gdk_pixbuf::Pixbuf::scale_simple(&unscaled_pixbuf, if image_width == -1 {unset_dimension} else {image_width}, if image_height == -1 {unset_dimension} else {image_height}, parse_interp_type(&interp_type)?).expect("REASON");
+                    }
+                    else {
+                        pixbuf = unscaled_pixbuf;
+                    }
                 }
                 gtk_widget.set_from_pixbuf(Some(&pixbuf));
             }
@@ -1418,6 +1459,16 @@ fn parse_wrap_mode(w: &str) -> Result<gtk::pango::WrapMode> {
         "word" => gtk::pango::WrapMode::Word,
         "char" => gtk::pango::WrapMode::Char,
         "wordchar" => gtk::pango::WrapMode::WordChar
+    }
+}
+
+/// @var interp_type - "nearest", "tiles", "bilinear", "hyper"
+fn parse_interp_type(i: &str) -> Result<gtk::gdk_pixbuf::InterpType> {
+    enum_parse! { "interp-type", i,
+        "nearest" => gtk::gdk_pixbuf::InterpType::Nearest,
+        "tiles" => gtk::gdk_pixbuf::InterpType::Tiles,
+        "bilinear" => gtk::gdk_pixbuf::InterpType::Bilinear,
+        "hyper" => gtk::gdk_pixbuf::InterpType::Hyper
     }
 }
 
