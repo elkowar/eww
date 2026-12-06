@@ -620,7 +620,7 @@ fn build_gtk_image(bargs: &mut BuilderArgs) -> Result<gtk::Image> {
                     stream.close(None::<&gtk::gio::Cancellable>)?;
                 } else {
                     let unscaled_pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(std::path::PathBuf::from(path))?;
-                    
+
                     let do_scale: bool;
                     let unset_dimension: i32;
 
