@@ -57,7 +57,7 @@ pub fn get_ram() -> String {
 
     let total_memory = system.total_memory();
     let available_memory = system.available_memory();
-    let used_memory = total_memory as f32 - available_memory as f32;
+    let used_memory = total_memory.saturating_sub(available_memory);
     serde_json::json!({
         "total_mem": total_memory,
         "free_mem": system.free_memory(),
@@ -65,7 +65,7 @@ pub fn get_ram() -> String {
         "free_swap": system.free_swap(),
         "available_mem": available_memory,
         "used_mem": used_memory,
-        "used_mem_perc": (used_memory / total_memory as f32) * 100f32,
+        "used_mem_perc": (used_memory as f32 / total_memory as f32) * 100f32,
     })
     .to_string()
 }
@@ -273,4 +273,20 @@ pub fn net() -> String {
 
 pub fn get_time() -> String {
     chrono::offset::Utc::now().timestamp().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ram_used_mem_is_integer_bytes() {
+        let ram: serde_json::Value = serde_json::from_str(&get_ram()).unwrap();
+        let total = ram["total_mem"].as_u64().unwrap();
+        let available = ram["available_mem"].as_u64().unwrap();
+        let used = ram["used_mem"].as_u64().unwrap();
+
+        assert_eq!(used, total - available);
+        assert!(ram["used_mem_perc"].is_number());
+    }
 }
