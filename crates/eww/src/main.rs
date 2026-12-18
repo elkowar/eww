@@ -136,7 +136,9 @@ fn run<B: DisplayBackend>(opts: opts::Opt, eww_binary_name: String) -> Result<()
         }
 
         opts::Action::WithServer(ActionWithServer::KillServer) => {
-            if let Some(response) = handle_server_command(&paths, &ActionWithServer::KillServer, 1)? {
+            if let Some(response) =
+                handle_server_command(&paths, &ActionWithServer::KillServer, 1).map_err(ServerCommandError::into_anyhow)?
+            {
                 handle_daemon_response(response);
             }
             false
@@ -152,9 +154,9 @@ fn run<B: DisplayBackend>(opts: opts::Opt, eww_binary_name: String) -> Result<()
                 }
                 Ok(None) => true,
 
-                Err(err) if action.can_start_daemon() && !opts.no_daemonize => {
+                Err(ServerCommandError::ConnectFailed) if action.can_start_daemon() && !opts.no_daemonize => {
                     // connecting to the daemon failed. Thus, start the daemon here!
-                    log::warn!("Failed to connect to daemon: {}", err);
+                    log::warn!("Failed to connect to daemon");
                     log::info!("Initializing eww server. ({})", paths.get_ipc_socket_file().display());
                     let _ = std::fs::remove_file(paths.get_ipc_socket_file());
                     if !opts.show_logs {
@@ -170,7 +172,7 @@ fn run<B: DisplayBackend>(opts: opts::Opt, eww_binary_name: String) -> Result<()
                     }
                     is_parent
                 }
-                Err(err) => Err(err)?,
+                Err(err) => Err(err.into_anyhow())?,
             }
         }
     };
@@ -194,12 +196,33 @@ fn listen_for_daemon_response(mut recv: DaemonResponseReceiver) {
     })
 }
 
+#[derive(Debug)]
+enum ServerCommandError {
+    ConnectFailed,
+    CallFailed(anyhow::Error),
+}
+
+impl ServerCommandError {
+    fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            ServerCommandError::ConnectFailed => anyhow::anyhow!("Failed to connect to daemon"),
+            ServerCommandError::CallFailed(err) => err,
+        }
+    }
+}
+
 /// attempt to send a command to the daemon and send it the given action repeatedly.
-fn handle_server_command(paths: &EwwPaths, action: &ActionWithServer, connect_attempts: usize) -> Result<Option<DaemonResponse>> {
+fn handle_server_command(
+    paths: &EwwPaths,
+    action: &ActionWithServer,
+    connect_attempts: usize,
+) -> std::result::Result<Option<DaemonResponse>, ServerCommandError> {
     log::debug!("Trying to find server process at socket {}", paths.get_ipc_socket_file().display());
-    let mut stream = attempt_connect(paths.get_ipc_socket_file(), connect_attempts).context("Failed to connect to daemon")?;
+    let mut stream = attempt_connect(paths.get_ipc_socket_file(), connect_attempts).ok_or(ServerCommandError::ConnectFailed)?;
     log::debug!("Connected to Eww server ({}).", &paths.get_ipc_socket_file().display());
-    client::do_server_call(&mut stream, action).context("Error while forwarding command to server")
+    client::do_server_call(&mut stream, action)
+        .context("Error while forwarding command to server")
+        .map_err(ServerCommandError::CallFailed)
 }
 
 fn handle_daemon_response(res: DaemonResponse) {
@@ -230,4 +253,68 @@ fn check_server_running(socket_path: impl AsRef<Path>) -> bool {
         .ok()
         .and_then(|mut stream| client::do_server_call(&mut stream, &opts::ActionWithServer::Ping).ok());
     response.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::path::PathBuf;
+
+    struct SocketGuard(PathBuf);
+
+    impl Drop for SocketGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn test_paths(socket: PathBuf) -> EwwPaths {
+        let tmp = std::env::temp_dir();
+        EwwPaths { log_file: tmp.join("eww-test.log"), log_dir: tmp.clone(), ipc_socket_file: socket, config_dir: tmp }
+    }
+
+    fn drain_framed_message(stream: &mut net::UnixStream) {
+        let mut len_buf = [0u8; 4];
+        stream.read_exact(&mut len_buf).unwrap();
+        let len = u32::from_be_bytes(len_buf) as usize;
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload).unwrap();
+    }
+
+    #[test]
+    fn handle_server_command_returns_connect_failed_when_socket_missing() {
+        let socket = std::env::temp_dir().join(format!("eww-missing-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let paths = test_paths(socket);
+
+        let result = handle_server_command(&paths, &ActionWithServer::ListWindows, 1);
+        assert!(matches!(result, Err(ServerCommandError::ConnectFailed)));
+    }
+
+    #[test]
+    fn handle_server_command_returns_call_failed_after_ping_succeeds() {
+        let socket = std::env::temp_dir().join(format!("eww-call-fail-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let _guard = SocketGuard(socket.clone());
+        let listener = net::UnixListener::bind(&socket).unwrap();
+
+        let server = std::thread::spawn(move || {
+            let (mut ping_stream, _) = listener.accept().unwrap();
+            drain_framed_message(&mut ping_stream);
+            let pong = bincode::serialize(&DaemonResponse::Success("pong".to_owned())).unwrap();
+            ping_stream.write_all(&pong).unwrap();
+            drop(ping_stream);
+
+            let (mut cmd_stream, _) = listener.accept().unwrap();
+            drain_framed_message(&mut cmd_stream);
+            cmd_stream.write_all(&[0xff, 0xff, 0xff, 0xff]).unwrap();
+        });
+
+        let paths = test_paths(socket);
+        let result = handle_server_command(&paths, &ActionWithServer::ListWindows, 1);
+        server.join().unwrap();
+
+        assert!(matches!(result, Err(ServerCommandError::CallFailed(_))));
+    }
 }
