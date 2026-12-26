@@ -341,7 +341,7 @@ impl<B: DisplayBackend> App<B> {
         self.apply_run_while_expressions_mentioning(&name);
     }
 
-    /// Variables may be referenced in defpoll :run-while expressions.
+    /// Variables may be referenced in :run-while expressions.
     /// Thus, when a variable changes, the run-while conditions of all variables
     /// that mention the changed variable need to be reevaluated and reapplied.
     fn apply_run_while_expressions_mentioning(&mut self, name: &VarName) {
@@ -350,20 +350,27 @@ impl<B: DisplayBackend> App<B> {
             None => return,
         };
         let mentioning_vars = mentioning_vars.iter().filter_map(|name| self.eww_config.get_script_var(name).ok());
+        let scope_graph = self.scope_graph.borrow();
+        let mut used_globals = None;
         for var in mentioning_vars {
-            if let ScriptVarDefinition::Poll(poll_var) = var {
-                let scope_graph = self.scope_graph.borrow();
-                let run_while_result = scope_graph
-                    .evaluate_simplexpr_in_scope(scope_graph.root_index, &poll_var.run_while_expr)
-                    .map(|v| v.as_bool());
-                match run_while_result {
-                    Ok(Ok(true)) => self.script_var_handler.add(var.clone()),
-                    Ok(Ok(false)) => self.script_var_handler.stop_for_variable(poll_var.name.clone()),
-                    Ok(Err(err)) => error_handling_ctx::print_error(anyhow!(err)),
-                    Err(err) => error_handling_ctx::print_error(anyhow!(err)),
-                };
+            if matches!(var, ScriptVarDefinition::Listen(_)) {
+                let used = used_globals.get_or_insert_with(|| scope_graph.currently_used_globals());
+                if !used.contains(var.name()) {
+                    continue;
+                }
             }
+            self.apply_run_while(var);
         }
+    }
+
+    fn apply_run_while(&self, var: &ScriptVarDefinition) {
+        let graph = self.scope_graph.borrow();
+        match graph.evaluate_simplexpr_in_scope(graph.root_index, var.run_while_expr()).map(|v| v.as_bool()) {
+            Ok(Ok(true)) => self.script_var_handler.add(var.clone()),
+            Ok(Ok(false)) => self.script_var_handler.stop_for_variable(var.name().clone()),
+            Ok(Err(err)) => error_handling_ctx::print_error(anyhow!(err)),
+            Err(err) => error_handling_ctx::print_error(anyhow!(err)),
+        };
     }
 
     fn force_poll_variable(&mut self, name: VarName) {
@@ -469,7 +476,10 @@ impl<B: DisplayBackend> App<B> {
             // TODO maybe this could be handled by having a track_newly_used_variables function in the scope tree?
             for used_var in self.scope_graph.borrow().variables_used_in_self_or_subscopes_of(eww_window.scope_index) {
                 if let Ok(script_var) = self.eww_config.get_script_var(&used_var) {
-                    self.script_var_handler.add(script_var.clone());
+                    match script_var {
+                        ScriptVarDefinition::Listen(_) => self.apply_run_while(script_var),
+                        ScriptVarDefinition::Poll(_) => self.script_var_handler.add(script_var.clone()),
+                    }
                 }
             }
 

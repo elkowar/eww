@@ -28,6 +28,13 @@ impl ScriptVarDefinition {
         }
     }
 
+    pub fn run_while_expr(&self) -> &SimplExpr {
+        match self {
+            ScriptVarDefinition::Poll(x) => &x.run_while_expr,
+            ScriptVarDefinition::Listen(x) => &x.run_while_expr,
+        }
+    }
+
     pub fn command_span(&self) -> Option<Span> {
         match self {
             ScriptVarDefinition::Poll(x) => match x.command {
@@ -88,6 +95,7 @@ impl FromAstElementContent for PollScriptVar {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ListenScriptVar {
+    pub run_while_expr: SimplExpr,
     pub name: VarName,
     pub command: String,
     pub initial_value: DynVal,
@@ -102,10 +110,31 @@ impl FromAstElementContent for ListenScriptVar {
             let (name_span, name) = iter.expect_symbol()?;
             let mut attrs = iter.expect_key_values()?;
             let initial_value = attrs.primitive_optional("initial")?.unwrap_or_else(|| DynVal::from_string(String::new()));
+            let run_while_expr =
+                attrs.ast_optional::<SimplExpr>("run-while")?.unwrap_or_else(|| SimplExpr::Literal(DynVal::from(true)));
             let (command_span, script) = iter.expect_literal()?;
             iter.expect_done()?;
-            Ok(Self { name_span, name: VarName(name), command: script.to_string(), initial_value, command_span })
+            Ok(Self { name_span, name: VarName(name), run_while_expr, command: script.to_string(), initial_value, command_span })
         })();
-        result.note(r#"Expected format: `(deflisten name :initial "0" "tail -f /tmp/example")`"#)
+        result.note(r#"Expected format: `(deflisten name :initial "0" :run-while true "tail -f /tmp/example")`"#)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{from_ast::FromAst, parse_string};
+    use std::collections::HashMap;
+
+    #[test]
+    fn listen_run_while_follows_variable() {
+        let parse = |src| ListenScriptVar::from_ast(parse_string(0, src).unwrap()).unwrap();
+        let gated = parse(r#"(deflisten gated :run-while enabled "tail -f events")"#);
+        let plain = parse(r#"(deflisten plain "tail -f events")"#);
+        for enabled in [false, true, false, true] {
+            let vars = HashMap::from([(VarName::from("enabled"), DynVal::from(enabled))]);
+            assert_eq!(gated.run_while_expr.eval(&vars).unwrap().as_bool().unwrap(), enabled);
+            assert!(plain.run_while_expr.eval(&vars).unwrap().as_bool().unwrap());
+        }
     }
 }

@@ -31,7 +31,7 @@ pub struct EwwConfig {
     initial_variables: HashMap<VarName, DynVal>,
     script_vars: HashMap<VarName, ScriptVarDefinition>,
 
-    // map of variables to all pollvars which refer to them in their run-while-expression
+    // map of variables to all script variables which refer to them in their run-while-expression
     run_while_mentions: HashMap<VarName, Vec<VarName>>,
 }
 
@@ -63,10 +63,8 @@ impl EwwConfig {
 
         let mut run_while_mentions = HashMap::<VarName, Vec<VarName>>::new();
         for var in script_vars.values() {
-            if let ScriptVarDefinition::Poll(var) = var {
-                for name in var.run_while_expr.collect_var_refs() {
-                    run_while_mentions.entry(name.clone()).or_default().push(var.name.clone())
-                }
+            for name in var.run_while_expr().collect_var_refs() {
+                run_while_mentions.entry(name.clone()).or_default().push(var.name().clone())
             }
         }
 
