@@ -225,6 +225,18 @@ A listening variable runs a script once, and reads its output continously.
 Whenever the script outputs a new line, the value will be updated to that new line.
 In the example given above, the value of `foo` will start out as `"whatever"`, and will change whenever a new line is appended to `/tmp/some_file`.
 
+Like `defpoll`, a listening variable accepts an optional `:run-while` expression that defaults to true.
+
+```lisp
+(defvar watching false)
+(deflisten events :initial "" :run-while watching
+  `tail -F /tmp/events`)
+```
+
+While a window uses `events`, setting `watching` to true starts the command.
+Setting it to false stops the command and keeps the last value.
+The next time `watching` becomes true, eww starts a new process.
+
 These are particularly useful when you want to apply changes instantaneously when an operation happens if you have a script
 that can monitor some value on its own. Volume, brightness, workspaces that get added/removed at runtime,
 monitoring currently focused desktop/tag, etc. are the most common usecases of this type of variable.
