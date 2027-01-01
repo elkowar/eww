@@ -265,13 +265,9 @@ impl WidgetImpl for GraphPriv {
             // Draw Background
             let bg_color: gdk::RGBA = styles.style_property_for_state("background-color", gtk::StateFlags::NORMAL).get()?;
             if bg_color.alpha() > 0.0 {
-                if let Some(first_point) = points.front() {
-                    cr.line_to(first_point.0, height + margin_bottom);
+                for (x, y) in background_path(&points, height, margin_bottom) {
+                    cr.line_to(x, y);
                 }
-                for (x, y) in points.iter() {
-                    cr.line_to(*x, *y);
-                }
-                cr.line_to(width, height);
 
                 cr.set_source_rgba(bg_color.red(), bg_color.green(), bg_color.blue(), bg_color.alpha());
                 cr.fill()?;
@@ -305,6 +301,18 @@ impl WidgetImpl for GraphPriv {
     }
 }
 
+fn background_path(points: &VecDeque<(f64, f64)>, height: f64, margin_bottom: f64) -> Vec<(f64, f64)> {
+    let mut path = Vec::with_capacity(points.len() + 2);
+    if let Some(first_point) = points.front() {
+        path.push((first_point.0, height + margin_bottom));
+    }
+    path.extend(points.iter().copied());
+    if let Some(last_point) = points.back() {
+        path.push((last_point.0, height));
+    }
+    path
+}
+
 fn apply_line_style(style: &str, cr: &cairo::Context) -> Result<()> {
     match style {
         "miter" => {
@@ -322,4 +330,16 @@ fn apply_line_style(style: &str, cr: &cairo::Context) -> Result<()> {
         _ => Err(anyhow!("Error, the value: {} for atribute join is not valid", style))?,
     };
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn background_path_closes_at_last_point() {
+        let points = VecDeque::from([(100.0, 20.0), (50.0, 30.0), (0.0, 40.0)]);
+        let path = background_path(&points, 80.0, 0.0);
+        assert_eq!(path, vec![(100.0, 80.0), (100.0, 20.0), (50.0, 30.0), (0.0, 40.0), (0.0, 80.0)]);
+    }
 }
