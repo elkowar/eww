@@ -212,13 +212,13 @@ pub(super) fn resolve_widget_attrs(bargs: &mut BuilderArgs, gtk_widget: &gtk::Wi
         // @prop style - inline scss style applied to the widget
         prop(style: as_string) {
             gtk_widget.reset_style();
-            css_provider.load_from_data(grass::from_string(format!("* {{ {} }}", style), &grass::Options::default())?.as_bytes())?;
+            css_provider.load_from_data(grass::from_string(format!("* {{ {} }}", style), &grass::Options::default().allows_charset(false))?.as_bytes())?;
             gtk_widget.style_context().add_provider(&css_provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION)
         },
         // @prop css - scss code applied to the widget, i.e.: `button {color: red;}`
         prop(css: as_string) {
             gtk_widget.reset_style();
-            css_provider2.load_from_data(grass::from_string(css, &grass::Options::default())?.as_bytes())?;
+            css_provider2.load_from_data(grass::from_string(css, &grass::Options::default().allows_charset(false))?.as_bytes())?;
             gtk_widget.style_context().add_provider(&css_provider2, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION)
         },
     });
