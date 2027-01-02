@@ -316,7 +316,7 @@ fn cleanup_log_dir(log_dir: impl AsRef<Path>) -> Result<()> {
     for log_file in log_files {
         // if the file is older than a week, delete it
         if let Ok(metadata) = log_file.metadata() {
-            if metadata.modified()?.elapsed()?.as_secs() > 60 * 60 * 24 * 7 {
+            if metadata.modified()?.elapsed().unwrap_or_default().as_secs() > 60 * 60 * 24 * 7 {
                 log::info!("Deleting old log file: {}", log_file.display());
                 std::fs::remove_file(&log_file)?;
             } else {
@@ -334,4 +334,24 @@ fn cleanup_log_dir(log_dir: impl AsRef<Path>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_log_dir_handles_future_modification_times() {
+        let dir = std::env::temp_dir().join(format!("eww-log-cleanup-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_file = dir.join("eww_test.log");
+        let file = std::fs::File::create(&log_file).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60 * 60 * 24 * 30)).unwrap();
+        drop(file);
+
+        cleanup_log_dir(&dir).unwrap();
+        assert!(log_file.exists());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
