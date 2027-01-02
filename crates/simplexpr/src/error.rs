@@ -21,7 +21,7 @@ impl Spanned for ParseError {
             lalrpop_util::ParseError::UnrecognizedEof { location, expected: _ } => Span(*location, *location, self.file_id),
             lalrpop_util::ParseError::UnrecognizedToken { token, expected: _ } => Span(token.0, token.2, self.file_id),
             lalrpop_util::ParseError::ExtraToken { token } => Span(token.0, token.2, self.file_id),
-            lalrpop_util::ParseError::User { error: LexicalError(span) } => *span,
+            lalrpop_util::ParseError::User { error: LexicalError { span, .. } } => *span,
         }
     }
 }

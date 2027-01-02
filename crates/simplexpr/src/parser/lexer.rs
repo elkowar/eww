@@ -154,7 +154,7 @@ impl<'s> Lexer<'s> {
                     Some(x) => x,
                     None => {
                         self.failed = true;
-                        return Some(Err(LexicalError(Span(self.pos + self.offset, self.pos + self.offset, self.file_id))));
+                        return Some(Err(LexicalError::new(Span(self.pos + self.offset, self.pos + self.offset, self.file_id))));
                     }
                 };
 
@@ -274,17 +274,33 @@ impl<'s> Iterator for Lexer<'s> {
 }
 
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
-pub struct LexicalError(pub Span);
+pub struct LexicalError {
+    pub span: Span,
+    pub message: Option<&'static str>,
+}
+
+impl LexicalError {
+    pub fn new(span: Span) -> Self {
+        Self { span, message: None }
+    }
+
+    pub fn with_message(span: Span, message: &'static str) -> Self {
+        Self { span, message: Some(message) }
+    }
+}
 
 impl Spanned for LexicalError {
     fn span(&self) -> Span {
-        self.0
+        self.span
     }
 }
 
 impl std::fmt::Display for LexicalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Lexical error at {}", self.0)
+        match self.message {
+            Some(message) => write!(f, "{}", message),
+            None => write!(f, "Lexical error at {}", self.span),
+        }
     }
 }
 

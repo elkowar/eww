@@ -44,4 +44,11 @@ mod tests {
             r#"{ "key": "value" }?.key?.does_not_exist"#,
         );
     }
+
+    #[test]
+    fn empty_interpolation_reports_position_and_message() {
+        let err = crate::parse_string(0, 0, r#""${}""#).unwrap_err();
+        assert_eq!(err.to_string(), "Error parsing expression: Expected an expression inside string interpolation");
+        assert_eq!(eww_shared_util::Spanned::span(&err), eww_shared_util::Span(1, 4, 0));
+    }
 }

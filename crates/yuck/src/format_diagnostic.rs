@@ -178,7 +178,10 @@ pub fn lalrpop_error_to_diagnostic<T: std::fmt::Display, E: Spanned + ToDiagnost
 
 impl ToDiagnostic for simplexpr::parser::lexer::LexicalError {
     fn to_diagnostic(&self) -> Diagnostic<usize> {
-        generate_lexical_error_diagnostic(self.span())
+        match self.message {
+            Some(message) => gen_diagnostic!(message, self.span),
+            None => generate_lexical_error_diagnostic(self.span),
+        }
     }
 }
 
