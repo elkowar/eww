@@ -585,6 +585,16 @@ fn parse_icon_size(o: &str) -> Result<gtk::IconSize> {
 const WIDGET_NAME_IMAGE: &str = "image";
 /// @widget image
 /// @desc A widget displaying an image
+fn apply_svg_fill(svg_data: &str, fill_svg: &str) -> Result<String> {
+    if svg_data.contains("fill=") {
+        let reg = regex::Regex::new(r#"fill="[^"]*""#)?;
+        Ok(reg.replace_all(svg_data, &format!("fill=\"{}\"", fill_svg)).into_owned())
+    } else {
+        let reg = regex::Regex::new(r"<svg")?;
+        Ok(reg.replace(svg_data, &format!("<svg fill=\"{}\"", fill_svg)).into_owned())
+    }
+}
+
 fn build_gtk_image(bargs: &mut BuilderArgs) -> Result<gtk::Image> {
     let gtk_widget = gtk::Image::new();
     def_widget!(bargs, _g, gtk_widget, {
@@ -607,13 +617,7 @@ fn build_gtk_image(bargs: &mut BuilderArgs) -> Result<gtk::Image> {
                 if path.ends_with(".svg") && !fill_svg.is_empty() {
                     let svg_data = std::fs::read_to_string(std::path::PathBuf::from(path.clone()))?;
                     // The fastest way to add/change fill color
-                    let svg_data = if svg_data.contains("fill=") {
-                        let reg = regex::Regex::new(r#"fill="[^"]*""#)?;
-                        reg.replace(&svg_data, &format!("fill=\"{}\"", fill_svg))
-                    } else {
-                        let reg = regex::Regex::new(r"<svg")?;
-                        reg.replace(&svg_data, &format!("<svg fill=\"{}\"", fill_svg))
-                    };
+                    let svg_data = apply_svg_fill(&svg_data, &fill_svg)?;
                     let stream = gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from(svg_data.as_bytes()));
                     pixbuf = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, image_width, image_height, preserve_aspect_ratio, None::<&gtk::gio::Cancellable>)?;
                     stream.close(None::<&gtk::gio::Cancellable>)?;
@@ -1434,4 +1438,23 @@ fn connect_first_map<W: IsA<gtk::Widget>, F: Fn(&W) + 'static>(widget: &W, func:
             func(w)
         }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_svg_fill;
+
+    #[test]
+    fn fill_svg_replaces_every_fill_attribute() {
+        let svg = r##"<svg viewBox="0 0 10 10"><g fill="#000000"><path fill="#000000" d="M0 0h10v10z"/></g></svg>"##;
+        let result = apply_svg_fill(svg, "#f1f1f1").unwrap();
+        assert!(!result.contains("#000000"), "{result}");
+        assert_eq!(result.matches(r##"fill="#f1f1f1""##).count(), 2);
+    }
+
+    #[test]
+    fn fill_svg_adds_fill_when_missing() {
+        let result = apply_svg_fill(r#"<svg viewBox="0 0 10 10"><path d="M0 0"/></svg>"#, "#ff0000").unwrap();
+        assert!(result.starts_with(r##"<svg fill="#ff0000""##));
+    }
 }
