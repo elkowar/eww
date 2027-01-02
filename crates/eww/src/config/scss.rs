@@ -19,16 +19,34 @@ pub fn parse_scss_from_config(path: &Path) -> anyhow::Result<(usize, String)> {
             .with_context(|| format!("Given CSS file doesn't exist: {}", css_file.display()))?;
         let css = replace_env_var_references(css_file_content);
         (css_file, css)
-    } else {
+    } else if scss_file.exists() {
         let scss_file_content =
             std::fs::read_to_string(&scss_file).with_context(|| format!("Given SCSS file doesn't exist! {}", path.display()))?;
         let file_content = replace_env_var_references(scss_file_content);
         let grass_config = grass::Options::default().load_path(path);
         let css = grass::from_string(file_content, &grass_config).map_err(|err| anyhow!("SCSS parsing error: {}", err))?;
         (scss_file, css)
+    } else {
+        (scss_file, String::new())
     };
 
     let mut file_db = error_handling_ctx::FILE_DATABASE.write().unwrap();
     let file_id = file_db.insert_string(s_css_path.display().to_string(), css.clone())?;
     Ok((file_id, css))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_stylesheet_is_allowed() {
+        let dir = std::env::temp_dir().join(format!("eww-scss-missing-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = parse_scss_from_config(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (_, css) = result.unwrap();
+        assert!(css.is_empty());
+    }
 }
